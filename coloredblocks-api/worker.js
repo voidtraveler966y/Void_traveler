@@ -1,8 +1,13 @@
-// Void Traveler – ColoredBlocks sürüm API'si (Cloudflare Worker)
-// CurseForge'dan modun en son sürümünü ve değişiklik notunu çeker, sade bir JSON olarak döndürür.
+// Void Traveler – mod sürüm API'si (Cloudflare Worker)
+// CurseForge'dan McModder modlarının en son sürümünü ve değişiklik notunu çeker, sade bir JSON olarak döndürür.
+// Sadece aşağıdaki listede bulunan (kendi) modlar okunur; diğer istekler reddedilir.
 // API anahtarı koda YAZILMAZ: Cloudflare'de "CF_API_KEY" adlı gizli değişken (secret) olarak eklenir.
 
-const MOD_SLUG = 'coloredblocks-by-mcmodder';
+// İzin verilen modlar: adres → CurseForge'daki proje kısa adı
+const MODS = {
+  'coloredblocks': 'coloredblocks-by-mcmodder',
+  'horsestats': 'horse-stats-by-mcmodder',
+};
 const MINECRAFT_GAME_ID = 432;   // CurseForge'da Minecraft'ın oyun numarası
 const MODS_CLASS_ID = 6;         // "Mods" kategorisi
 const CACHE_SECONDS = 3600;      // Yanıt 1 saat önbellekte tutulur
@@ -47,11 +52,11 @@ function htmlToLines(html) {
 }
 
 function versionFrom(file) {
-  const m = (file.fileName || '').match(/-(\d+\.\d+(?:\.\d+)*)-/) || (file.displayName || '').match(/(\d+\.\d+(?:\.\d+)*)/);
+  const m = (file.fileName || '').match(/-(\d+\.\d+(?:\.\d+)*)[-+]/) || (file.displayName || '').match(/(\d+\.\d+(?:\.\d+)*)/);
   return m ? m[1] : (file.displayName || file.fileName);
 }
 
-async function buildData(env) {
+async function buildData(env, MOD_SLUG) {
   const search = await cf(`/v1/mods/search?gameId=${MINECRAFT_GAME_ID}&classId=${MODS_CLASS_ID}&slug=${MOD_SLUG}`, env);
   const mod = search.data?.[0];
   if (!mod) throw new Error('Mod bulunamadı');
@@ -92,12 +97,17 @@ export default {
     if (!env.CF_API_KEY) return json({ error: 'CF_API_KEY tanımlı değil' }, 500);
 
     const cache = caches.default;
-    const cacheKey = new Request(new URL('/coloredblocks', request.url).toString());
+    // Adres: /coloredblocks, /horsestats (ya da /mod/coloredblocks gibi)
+    const key = new URL(request.url).pathname.replace(/^\/(mod\/)?/, '').replace(/\/$/, '').toLowerCase();
+    const slug = MODS[key];
+    if (!slug) return json({ error: 'Bilinmeyen mod', mods: Object.keys(MODS) }, 404);
+
+    const cacheKey = new Request(new URL('/' + key, request.url).toString());
     const cached = await cache.match(cacheKey);
     if (cached) return cached;
 
     try {
-      const data = await buildData(env);
+      const data = await buildData(env, slug);
       const res = json(data, 200, { 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
       ctx.waitUntil(cache.put(cacheKey, res.clone()));
       return res;
